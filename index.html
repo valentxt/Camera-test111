@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>KameraKu Web</title>
+<style>
+  :root{
+    --bg:#000; --fg:#fff; --pill:rgba(0,0,0,.5); --live:#FFC233; --thumb:rgba(255,255,255,.2);
+    --sheet:#111; --line:rgba(255,255,255,.18);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);
+    font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+  #app{position:fixed;inset:0;background:#000}
+  #video{position:absolute;left:50%;top:0;transform:translateX(-50%);width:100%;height:calc(100% - 150px - env(safe-area-inset-bottom,0px));
+    object-fit:contain;background:#000}
+  #video.mirror{transform:translateX(-50%) scaleX(-1)}
+  .top{position:absolute;top:0;left:0;right:0;display:flex;gap:8px;align-items:center;justify-content:space-between;
+    padding:calc(16px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) 16px calc(16px + env(safe-area-inset-left,0px))}
+  .pill{background:var(--pill);color:var(--fg);border:0;border-radius:20px;padding:10px 16px;font:inherit;font-size:14px;cursor:pointer}
+  .pill:focus-visible,.round:focus-visible,#shutter:focus-visible,#thumb:focus-visible{outline:3px solid var(--live);outline-offset:3px}
+  #live{font-weight:700;cursor:default}
+  #live.on{background:var(--live);color:#000}
+  .bottom{position:absolute;left:0;right:0;bottom:0;height:calc(150px + env(safe-area-inset-bottom,0px));
+    padding-bottom:env(safe-area-inset-bottom,0px);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
+    padding-left:calc(32px + env(safe-area-inset-left,0px));padding-right:calc(32px + env(safe-area-inset-right,0px))}
+  #thumb{width:56px;height:56px;border-radius:12px;border:2px solid #fff;background:var(--thumb) center/cover no-repeat;padding:0;cursor:pointer;justify-self:start}
+  #shutter{width:80px;height:80px;border-radius:50%;border:4px solid #fff;background:transparent;padding:9px;cursor:pointer;
+    transition:transform .11s,opacity .15s}
+  #shutter::after{content:"";display:block;width:100%;height:100%;border-radius:50%;background:#fff}
+  #shutter:active{transform:scale(.88)}
+  #shutter:disabled{opacity:.5;cursor:default}
+  .round{justify-self:end;width:56px;height:56px;border-radius:50%;border:0;background:var(--pill);color:#fff;font-size:22px;cursor:pointer}
+  #msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:32px;font-size:16px;white-space:pre-line;cursor:pointer}
+  #msg.show{display:flex}
+  #flashfx{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+  #flashfx.go{animation:fx .28s ease-out}
+  @keyframes fx{0%{opacity:.7}100%{opacity:0}}
+  #toast{position:absolute;left:50%;bottom:calc(170px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);
+    background:rgba(40,40,40,.92);padding:10px 16px;border-radius:20px;max-width:90%;text-align:center;opacity:0;pointer-events:none;transition:opacity .2s}
+  #toast.show{opacity:1}
+
+  /* Penampil hasil */
+  #viewer{position:absolute;inset:0;background:#000;display:none;flex-direction:column;z-index:5}
+  #viewer.show{display:flex}
+  .vbar{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:calc(12px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-right,0px)) 12px calc(16px + env(safe-area-inset-left,0px))}
+  .vstage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none}
+  .vstage img,.vstage video{position:absolute;max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;-webkit-touch-callout:none}
+  #vvideo{opacity:0;transition:opacity .15s}
+  #vvideo.play{opacity:1}
+  #vbadge{position:absolute;top:10px;left:14px;background:var(--pill);padding:5px 10px;border-radius:14px;font-size:12px;font-weight:700}
+  #vhint{position:absolute;bottom:12px;left:0;right:0;text-align:center;font-size:12px;opacity:.75;pointer-events:none}
+  .vnav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;border:0;background:var(--pill);color:#fff;font-size:20px;cursor:pointer;z-index:2}
+  #vprev{left:10px}#vnext{right:10px}
+  .vact{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;
+    padding:12px calc(16px + env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-left,0px))}
+  .vact .pill{background:#222;border:1px solid var(--line)}
+  .vact .danger{color:#ff8a80}
+  @media (prefers-reduced-motion:reduce){#flashfx.go{animation:none}#shutter,#vvideo{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="flashfx"></div>
+
+  <div class="top">
+    <button id="btnFlash" class="pill" type="button">Flash: Mati</button>
+    <span id="live" class="pill">◉ LIVE</span>
+  </div>
+
+  <div id="msg" role="button" tabindex="0"></div>
+  <div id="toast" role="status"></div>
+
+  <div class="bottom">
+    <button id="thumb" type="button" aria-label="Hasil terakhir" hidden></button>
+    <button id="shutter" type="button" aria-label="Ambil Live Photo"></button>
+    <button id="btnFlip" class="round" type="button" aria-label="Ganti kamera" title="Ganti kamera">⟲</button>
+  </div>
+
+  <section id="viewer" aria-label="Hasil">
+    <div class="vbar">
+      <button id="vclose" class="pill" type="button">← Kembali</button>
+      <span id="vcount" class="pill" style="cursor:default"></span>
+    </div>
+    <div class="vstage" id="vstage">
+      <img id="vimg" alt="Hasil foto">
+      <video id="vvideo" playsinline></video>
+      <span id="vbadge">◉ LIVE</span>
+      <button id="vprev" class="vnav" type="button" aria-label="Sebelumnya">‹</button>
+      <button id="vnext" class="vnav" type="button" aria-label="Berikutnya">›</button>
+      <div id="vhint">Tahan foto untuk memutar</div>
+    </div>
+    <div class="vact">
+      <button id="vplay" class="pill" type="button">▶ Putar</button>
+      <button id="vsave" class="pill" type="button">Simpan Foto Live</button>
+      <button id="vclip" class="pill" type="button">Simpan klip</button>
+      <button id="vshare" class="pill" type="button">Bagikan</button>
+      <button id="vdel" class="pill danger" type="button">Hapus</button>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+/* KameraKu Web: Live Photo di browser.
+   Alur sama dengan versi Android: video direkam terus-menerus di belakang layar (ring buffer),
+   saat shutter ditekan klip diambil dari ±1,5 detik sebelum sampai 1,5 detik sesudah jepretan.
+   Di Android, hasil MP4 disisipkan ke JPEG sebagai Motion Photo (1 file, dikenali Google Foto). */
+
+const PRE_MS = 1500, POST_MS = 1500, SPAWN_MS = 1500, MAX_AGE_MS = 4800;
+const $ = id => document.getElementById(id);
+const video = $("video"), btnShutter = $("shutter"), btnFlash = $("btnFlash"), liveEl = $("live"),
+      msgEl = $("msg"), thumbEl = $("thumb"), toastEl = $("toast");
+
+let stream = null, facing = "environment", mime = "", hasAudio = false,
+    recs = [], spawnTimer = null, busy = false, flashOn = false, torchCapable = false,
+    starting = false, wakeLock = null, audioCtx = null;
+
+/* ---------- Util ---------- */
+function toast(t, ms = 2400) {
+  toastEl.textContent = t; toastEl.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => toastEl.classList.remove("show"), ms);
+}
+function showMsg(t) { msgEl.textContent = t; msgEl.classList.add("show"); }
+function hideMsg() { msgEl.classList.remove("show"); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function stamp(ts) {
+  const d = new Date(ts), p = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function shutterSound() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const c = audioCtx, t = c.currentTime, len = Math.floor(c.sampleRate * 0.09);
+    const buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const s = c.createBufferSource(); s.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 2400;
+    const g = c.createGain(); g.gain.value = 0.6;
+    s.connect(f); f.connect(g); g.connect(c.destination); s.start(t);
+  } catch (e) {}
+}
+
+/* ---------- Penyimpanan (IndexedDB, cadangan: memori) ---------- */
+const Store = (() => {
+  let db = null, mem = [];
+  const open = () => new Promise(res => {
+    try {
+      const rq = indexedDB.open("kameraku-web", 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore("shots", { keyPath: "id" });
+      rq.onsuccess = () => { db = rq.result; res(); };
+      rq.onerror = () => res();
+    } catch (e) { res(); }
+  });
+  const tx = (mode, fn) => new Promise(res => {
+    if (!db) return res(null);
+    try {
+      const t = db.transaction("shots", mode), r = fn(t.objectStore("shots"));
+      t.oncomplete = () => res(r && r.result !== undefined ? r.result : true);
+      t.onerror = t.onabort = () => res(null);
+    } catch (e) { res(null); }
+  });
+  return {
+    async init() { await open(); const all = await tx("readonly", s => s.getAll()); return (all || mem).sort((a, b) => a.id - b.id); },
+    async put(item) { mem.push(item); await tx("readwrite", s => s.put(item)); },
+    async del(id) { mem = mem.filter(x => x.id !== id); await tx("readwrite", s => s.delete(id)); }
+  };
+})();
+let shots = [];
+
+/* ---------- Pilih format rekaman ---------- */
+function pickMime(audio) {
+  const c = audio
+    ? ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4",
+       "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
+    : ["video/mp4;codecs=avc1.42E01E", "video/mp4;codecs=avc1", "video/mp4",
+       "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  if (!window.MediaRecorder) return "";
+  return c.find(t => MediaRecorder.isTypeSupported(t)) || "";
+}
+
+/* ---------- Kamera ---------- */
+async function startCamera() {
+  if (starting) return;
+  starting = true;
+  hideMsg();
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showMsg("Kamera tidak tersedia di sini.\nBuka halaman ini lewat https:// atau http://localhost, lalu coba lagi.");
+      return;
+    }
+    stopCamera();
+    const vc = { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: true });
+    } catch (e) {
+      if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) throw e;
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false }); }
+      catch (e2) { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
+    }
+    hasAudio = stream.getAudioTracks().length > 0;
+    mime = pickMime(hasAudio);
+    const track = stream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    torchCapable = !!caps.torch;
+    video.classList.toggle("mirror", (track.getSettings().facingMode || facing) === "user");
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    if (!mime) toast("Browser ini tidak bisa merekam klip. Hasil disimpan sebagai foto biasa.", 4000);
+    startBuffer();
+    try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
+  } catch (e) {
+    if (e && (e.name === "NotAllowedError" || e.name === "SecurityError"))
+      showMsg("Izin kamera diperlukan.\nKetuk di sini setelah mengizinkan kamera di pengaturan browser.");
+    else if (e && e.name === "NotFoundError")
+      showMsg("Kamera tidak ditemukan di perangkat ini.");
+    else
+      showMsg("Kamera tidak bisa dibuka.\n" + (e && e.message ? e.message : "") + "\nKetuk untuk mencoba lagi.");
+  } finally { starting = false; }
+}
+
+function stopCamera() {
+  stopBuffer();
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+}
+
+/* ---------- Ring buffer: beberapa perekam bergantian ---------- */
+function spawn() {
+  if (!stream || !mime) return;
+  try {
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5_000_000 });
+    const r = { rec, t0: performance.now(), chunks: [], chosen: false, stopped: false, done: null };
+    r.done = new Promise(res => { rec.onstop = () => { r.stopped = true; res(); }; });
+    rec.ondataavailable = e => { if (e.data && e.data.size) r.chunks.push(e.data); };
+    rec.onerror = () => { r.stopped = true; };
+    rec.start(250);
+    recs.push(r);
+  } catch (e) { /* abaikan, coba lagi di putaran berikutnya */ }
+}
+function tick() {
+  spawn();
+  const now = performance.now();
+  recs = recs.filter(r => {
+    if (!r.chosen && now - r.t0 > MAX_AGE_MS) { try { r.rec.stop(); } catch (e) {} return false; }
+    return true;
+  });
+}
+function startBuffer() {
+  stopBuffer();
+  if (!mime) return;
+  tick();
+  spawnTimer = setInterval(tick, SPAWN_MS);
+}
+function stopBuffer() {
+  clearInterval(spawnTimer); spawnTimer = null;
+  recs.forEach(r => { try { if (r.rec.state !== "inactive") r.rec.stop(); } catch (e) {} });
+  recs = [];
+}
+
+/* ---------- Ambil Live Photo ---------- */
+function setBusy(b) {
+  busy = b;
+  btnShutter.disabled = b;
+  liveEl.classList.toggle("on", b);
+}
+async function setTorch(on) {
+  if (!torchCapable || !stream) return;
+  try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); } catch (e) {}
+}
+function grabStill() {
+  const w = video.videoWidth, h = video.videoHeight;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  c.getContext("2d").drawImage(video, 0, 0, w, h);
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("gagal ambil foto")), "image/jpeg", 0.95));
+}
+
+async function capture() {
+  if (busy || !stream || !video.videoWidth) return;
+  setBusy(true);
+  shutterSound();
+  let torched = false;
+  try {
+    if (flashOn && torchCapable) { await setTorch(true); torched = true; await sleep(350); }
+    const T = performance.now();
+    // pilih perekam yang mulai paling dekat sebelum T - 1,5 dtk (cadangan: yang tertua)
+    let chosen = null;
+    const ready = recs.filter(r => !r.stopped && T - r.t0 >= PRE_MS);
+    if (ready.length) chosen = ready.reduce((a, b) => (b.t0 > a.t0 ? b : a));
+    else if (recs.length) chosen = recs.reduce((a, b) => (b.t0 < a.t0 ? b : a));
+    if (chosen) chosen.chosen = true;
+
+    const still = await grabStill();
+    $("flashfx").classList.remove("go"); void $("flashfx").offsetWidth; $("flashfx").classList.add("go");
+    if (torched) { await setTorch(false); torched = false; }
+
+    let clip = null, stillUs = 0;
+    if (chosen) {
+      stillUs = Math.max(0, Math.round((T - chosen.t0) * 1000));
+      const wait = T + POST_MS - performance.now();
+      if (wait > 0) await sleep(wait);
+      try { if (chosen.rec.state !== "inactive") chosen.rec.stop(); } catch (e) {}
+      await Promise.race([chosen.done, sleep(2000)]);
+      recs = recs.filter(r => r !== chosen);
+      if (chosen.chunks.length) {
+        const type = (mime.split(";")[0]) || "video/mp4";
+        const b = new Blob(chosen.chunks, { type });
+        if (b.size > 1000) clip = b;
+      }
+    }
+    const item = { id: Date.now(), ts: Date.now(), still, clip, mime: clip ? mime.split(";")[0] : "", stillUs };
+    shots.push(item);
+    await Store.put(item);
+    updateThumb();
+    toast(clip ? "Live Photo tersimpan" : "Tersimpan sebagai foto biasa (klip gagal dibuat)");
+  } catch (e) {
+    toast("Gagal mengambil foto: " + (e && e.message ? e.message : e), 4000);
+  } finally {
+    if (torched) await setTorch(false);
+    setBusy(false);
+  }
+}
+
+/* ---------- Motion Photo (JPEG + MP4 dalam satu file) ---------- */
+function buildXmp(videoLen, stillUs) {
+  return `<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="KameraKu">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about=""
+ xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"
+ xmlns:Container="http://ns.google.com/photos/1.0/container/"
+ xmlns:Item="http://ns.google.com/photos/1.0/container/item/"
+ GCamera:MotionPhoto="1"
+ GCamera:MotionPhotoVersion="1"
+ GCamera:MotionPhotoPresentationTimestampUs="${stillUs}"
+ GCamera:MicroVideo="1"
+ GCamera:MicroVideoVersion="1"
+ GCamera:MicroVideoOffset="${videoLen}"
+ GCamera:MicroVideoPresentationTimestampUs="${stillUs}">
+<Container:Directory>
+<rdf:Seq>
+<rdf:li rdf:parseType="Resource">
+<Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/>
+</rdf:li>
+<rdf:li rdf:parseType="Resource">
+<Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="${videoLen}" Item:Padding="0"/>
+</rdf:li>
+</rdf:Seq>
+</Container:Directory>
+</rdf:Description>
+</rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>`;
+}
+async function makeMotionPhoto(item) {
+  const jpeg = new Uint8Array(await item.still.arrayBuffer());
+  const mp4 = new Uint8Array(await item.clip.arrayBuffer());
+  if (jpeg[0] !== 0xFF || jpeg[1] !== 0xD8) throw new Error("bukan JPEG");
+  const enc = new TextEncoder();
+  const header = enc.encode("http://ns.adobe.com/xap/1.0/\u0000");
+  const payload = enc.encode(buildXmp(mp4.length, item.stillUs));
+  const segLen = 2 + header.length + payload.length;
+  let at = 2;
+  while (at + 4 <= jpeg.length) {            // lewati segmen APP0..APP15 di awal
+    if (jpeg[at] !== 0xFF) break;
+    const m = jpeg[at + 1];
+    if (m < 0xE0 || m > 0xEF) break;
+    const len = (jpeg[at + 2] << 8) | jpeg[at + 3];
+    if (len < 2) break;
+    at += 2 + len;
+  }
+  at = Math.min(at, jpeg.length);
+  return new Blob([jpeg.subarray(0, at), new Uint8Array([0xFF, 0xE1, segLen >> 8, segLen & 0xFF]),
+                   header, payload, jpeg.subarray(at), mp4], { type: "image/jpeg" });
+}
+
+/* ---------- Thumbnail & penampil ---------- */
+let thumbUrl = null;
+function updateThumb() {
+  if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+  const last = shots[shots.length - 1];
+  if (!last) { thumbEl.hidden = true; thumbUrl = null; return; }
+  thumbUrl = URL.createObjectURL(last.still);
+  thumbEl.style.backgroundImage = `url("${thumbUrl}")`;
+  thumbEl.hidden = false;
+}
+
+const viewer = $("viewer"), vimg = $("vimg"), vvideo = $("vvideo");
+let vIndex = -1, vImgUrl = null, vClipUrl = null;
+
+function showShot(i) {
+  if (!shots.length) return closeViewer();
+  vIndex = (i + shots.length) % shots.length;
+  const it = shots[vIndex];
+  stopPlay();
+  if (vImgUrl) URL.revokeObjectURL(vImgUrl);
+  if (vClipUrl) URL.revokeObjectURL(vClipUrl);
+  vImgUrl = URL.createObjectURL(it.still); vimg.src = vImgUrl;
+  vClipUrl = it.clip ? URL.createObjectURL(it.clip) : null;
+  vvideo.src = vClipUrl || ""; vvideo.removeAttribute("poster");
+  if (vClipUrl) vvideo.load();
+  const live = !!it.clip;
+  $("vbadge").hidden = !live; $("vhint").hidden = !live;
+  $("vplay").hidden = !live; $("vclip").hidden = !live;
+  $("vsave").textContent = live && it.mime === "video/mp4" ? "Simpan Foto Live" : "Simpan foto";
+  $("vcount").textContent = `${vIndex + 1} / ${shots.length}`;
+  const multi = shots.length > 1;
+  $("vprev").hidden = $("vnext").hidden = !multi;
+  $("vshare").hidden = !(navigator.share && navigator.canShare);
+}
+function openViewer(i) { viewer.classList.add("show"); showShot(i); }
+function closeViewer() {
+  stopPlay(); viewer.classList.remove("show");
+  if (vImgUrl) URL.revokeObjectURL(vImgUrl); if (vClipUrl) URL.revokeObjectURL(vClipUrl);
+  vImgUrl = vClipUrl = null; vvideo.removeAttribute("src");
+}
+function playLive() {
+  const it = shots[vIndex]; if (!it || !it.clip) return;
+  vvideo.currentTime = 0; vvideo.muted = false;
+  vvideo.play().then(() => vvideo.classList.add("play")).catch(() => {
+    vvideo.muted = true; vvideo.play().then(() => vvideo.classList.add("play")).catch(() => {});
+  });
+}
+function stopPlay() { try { vvideo.pause(); } catch (e) {} vvideo.classList.remove("play"); }
+vvideo.addEventListener("ended", () => vvideo.classList.remove("play"));
+const stage = $("vstage");
+stage.addEventListener("pointerdown", e => { if (e.target.closest(".vnav")) return; playLive(); });
+["pointerup", "pointercancel", "pointerleave"].forEach(ev => stage.addEventListener(ev, stopPlay));
+stage.addEventListener("contextmenu", e => e.preventDefault());
+
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function motionOrStill(it) {
+  if (it.clip && it.mime === "video/mp4") {
+    try { return { blob: await makeMotionPhoto(it), name: `LIVE_${stamp(it.ts)}.jpg`, motion: true }; } catch (e) {}
+  }
+  return { blob: it.still, name: `IMG_${stamp(it.ts)}.jpg`, motion: false };
+}
+$("vsave").onclick = async () => {
+  const it = shots[vIndex]; if (!it) return;
+  const o = await motionOrStill(it); saveBlob(o.blob, o.name);
+  toast(o.motion ? "Foto Live disimpan (1 file JPEG berisi klip)" : "Foto disimpan");
+};
+$("vclip").onclick = () => {
+  const it = shots[vIndex]; if (!it || !it.clip) return;
+  saveBlob(it.clip, `LIVE_${stamp(it.ts)}.${it.mime === "video/mp4" ? "mp4" : "webm"}`);
+};
+$("vshare").onclick = async () => {
+  const it = shots[vIndex]; if (!it) return;
+  try {
+    const o = await motionOrStill(it);
+    const f = new File([o.blob], o.name, { type: o.blob.type });
+    if (navigator.canShare({ files: [f] })) await navigator.share({ files: [f] });
+    else toast("Browser tidak bisa membagikan file ini");
+  } catch (e) {}
+};
+$("vdel").onclick = async () => {
+  const it = shots[vIndex]; if (!it) return;
+  shots.splice(vIndex, 1); await Store.del(it.id); updateThumb();
+  if (!shots.length) closeViewer(); else showShot(Math.min(vIndex, shots.length - 1));
+};
+$("vplay").onclick = () => { playLive(); };
+$("vprev").onclick = () => showShot(vIndex - 1);
+$("vnext").onclick = () => showShot(vIndex + 1);
+$("vclose").onclick = closeViewer;
+document.addEventListener("keydown", e => {
+  if (viewer.classList.contains("show")) {
+    if (e.key === "Escape") closeViewer();
+    if (e.key === "ArrowLeft") showShot(vIndex - 1);
+    if (e.key === "ArrowRight") showShot(vIndex + 1);
+  } else if (e.key === " " || e.key === "Enter") {
+    if (document.activeElement === document.body) { e.preventDefault(); capture(); }
+  }
+});
+
+/* ---------- Tombol ---------- */
+btnShutter.onclick = capture;
+btnFlash.onclick = () => {
+  if (!torchCapable) { toast("Perangkat ini tidak punya flash"); return; }
+  flashOn = !flashOn; btnFlash.textContent = flashOn ? "Flash: Nyala" : "Flash: Mati";
+};
+$("btnFlip").onclick = () => { facing = facing === "environment" ? "user" : "environment"; flashOn = false; btnFlash.textContent = "Flash: Mati"; startCamera(); };
+thumbEl.onclick = () => openViewer(shots.length - 1);
+msgEl.onclick = () => startCamera();
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopCamera();
+  else if (!viewer.classList.contains("show") || true) startCamera();
+});
+
+/* ---------- Mulai ---------- */
+(async () => {
+  shots = await Store.init();
+  updateThumb();
+  startCamera();
+})();
+</script>
+</body>
+</html>
